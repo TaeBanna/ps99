@@ -1,4 +1,4 @@
--- Pixel Survivors Nocturne | Delta | Solo + Coop | Instant Kill Fixed v3
+-- Pixel Survivors Nocturne | Delta | Solo + Coop | Instant Kill v4 (multi-hook)
 -- Stop: getgenv().StopXPMagnet()
 assert(game.PlaceId == 78985652277148, "Open Pixel Survivors Nocturne first")
 local env = getgenv()
@@ -140,6 +140,7 @@ end)
 
 if env.StopXPMagnet then env.StopXPMagnet() end
 local update = sim.updGems
+local updateCoop = sim.updGemsCoop
 env.PSXPMagnet = status
 
 local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -242,6 +243,7 @@ end
 local results = playerGui.DescendantAdded:Connect(watchResults)
 
 local hitEnemy = sim.hitEnemy
+local dmgMul = sim.dmgMul
 
 local function coop(state)
     return type(state) == "table"
@@ -252,7 +254,92 @@ local function solo(state)
     return state.player and not coop(state)
 end
 
--- No Damage Guard (เปิดใช้ได้ทั้ง Solo และ Coop)
+-- ===== Instant Kill Core =====
+local function isBoss(state, e)
+    if type(e) ~= "table" then return false end
+    if e.boss or e.isBoss then return true end
+    for _, boss in pairs(state.bosses or {}) do
+        if boss == e or (e.id ~= nil and (boss == e.id or (type(boss) == "table" and boss.id == e.id))) then
+            return true
+        end
+    end
+    return false
+end
+
+local function alive(e)
+    return type(e) == "table" and not e.dead and type(e.hp) == "number" and e.hp > 0
+end
+
+local function finishHit(state, e, damage, ...)
+    local current = trackRound(state)
+    local boss = isBoss(state, e)
+    local elite = e.elite or e.phaseElite
+    local wasDead = e.dead
+    local res
+
+    -- Step 1: ลองยิงด้วย damage มหาศาลก่อน
+    local bigDmg = math.max(damage, (type(e.hp) == "number" and e.hp > 0) and (math.ceil(e.hp) * 10000) or 9999999)
+    res = table.pack(hitEnemy(state, e, bigDmg, ...))
+
+    -- Step 2: ถ้ายังไม่ตาย ยิงซ้ำแบบเว้นจังหวะ
+    local tries = 0
+    while alive(e) and tries < 6 do
+        tries += 1
+        task.wait(0.02)
+        if not alive(e) then break end
+        res = table.pack(hitEnemy(state, e, math.ceil(e.hp) * 10000, ...))
+        readTotals(current, state.player)
+    end
+
+    -- Step 3: Fallback บังคับตายตรงๆ (แก้ hp/dead ใน table)
+    if alive(e) and status["Instant Kill"] then
+        e.hp = 0
+        e.dead = true
+        -- ถ้ามี field อื่นที่เกมใช้เช็ค
+        if type(e.hpMax) == "number" then e.hpMax = 0 end
+        if type(state.kills) == "number" then state.kills += 1 end
+    end
+
+    readTotals(current, state.player)
+    if (e.dead or (type(e.hp) == "number" and e.hp <= 0)) and not wasDead then
+        status.killed += 1
+        current.kills += 1
+        if boss then current.bosses += 1 end
+        if elite then current.elites = (current.elites or 0) + 1 end
+    end
+    return res and table.unpack(res, 1, res.n) or nil
+end
+
+local function instantKill(state, e, damage, ...)
+    status.ikAttempts += 1
+    if status.ikAttempts <= 5 then
+        print(("[IK] #%d | state=%s | e=%s | hp=%s | dmg=%s")
+            :format(status.ikAttempts, tostring(type(state)), tostring(type(e)),
+                tostring(type(e) == "table" and e.hp), tostring(damage)))
+    end
+
+    if status["Instant Kill"] and type(state) == "table"
+        and alive(e) and type(damage) == "number" and damage > 0 then
+        return finishHit(state, e, damage, ...)
+    end
+    return hitEnemy(state, e, damage, ...)
+end
+
+-- ===== Hook dmgMul ด้วย (ถ้ามี) =====
+-- dmgMul ใช้คูณดาเมจก่อน hitEnemy → ถ้า hook ตรงนี้จะได้ผลกว่า
+local dmgMulHooked
+if type(dmgMul) == "function" then
+    dmgMulHooked = function(state, base, ...)
+        local mul = dmgMul(state, base, ...)
+        if status["Instant Kill"] and type(state) == "table" and type(mul) == "number" then
+            -- บูสต์ตัวคูณดาเมจ massively
+            return math.max(mul, 10000)
+        end
+        return mul
+    end
+end
+
+-- ===== No Damage Guard =====
 local damageHandlers = {}
 local function registerGuard(name)
     local original = sim[name]
@@ -279,78 +366,7 @@ local function setGuard(enabled)
     end
 end
 
-local function isBoss(state, e)
-    if e.boss or e.isBoss then return true end
-    for _, boss in pairs(state.bosses or {}) do
-        if boss == e or (e.id ~= nil and (boss == e.id or (type(boss) == "table" and boss.id == e.id))) then
-            return true
-        end
-    end
-    return false
-end
-
-local function alive(e)
-    return type(e) == "table" and not e.dead and type(e.hp) == "number" and e.hp > 0
-end
-
--- [FIX] Instant Kill เวอร์ชันทะลุ Defense & I-frame (Multi-hit + yield)
-local function finishHit(state, e, damage, ...)
-    local current = trackRound(state)
-    local boss = isBoss(state, e)
-    local elite = e.elite or e.phaseElite
-    local wasDead = e.dead
-    local res
-
-    -- ยิง 1 ครั้งแรกด้วยค่าปกติ/power สูง
-    local bigDmg = math.max(damage, (type(e.hp) == "number" and e.hp > 0) and (math.ceil(e.hp) * 1000) or 999999)
-    res = table.pack(hitEnemy(state, e, bigDmg, ...))
-
-    -- ถ้ายังไม่ตาย ให้ยิงซ้ำแบบเว้นจังหวะ (ทะลุ i-frame / damage cap)
-    local tries = 0
-    while alive(e) and tries < 8 do
-        tries += 1
-        task.wait(0.03)
-        if not alive(e) then break end
-        local hpNow = math.max(1, math.ceil(e.hp))
-        res = table.pack(hitEnemy(state, e, hpNow * 1000, ...))
-        readTotals(current, state.player)
-    end
-
-    -- ถ้าเกมยังไม่ยอมให้ตาย ให้บังคับ e.dead / e.hp = 0 โดยตรงผ่าน state (fallback)
-    if alive(e) and (status["Instant Kill"]) then
-        if type(e) == "table" then
-            e.hp = 0
-            e.dead = true
-            if type(state.kills) == "number" then state.kills += 1 end
-        end
-    end
-
-    readTotals(current, state.player)
-    if (e.dead or (type(e.hp) == "number" and e.hp <= 0)) and not wasDead then
-        status.killed += 1
-        current.kills += 1
-        if boss then current.bosses += 1 end
-        if elite then current.elites = (current.elites or 0) + 1 end
-    end
-    return res and table.unpack(res, 1, res.n) or nil
-end
-
-local function instantKill(state, e, damage, ...)
-    status.ikAttempts += 1
-    if status.ikAttempts <= 10 then
-        print(("[IK] Attempt #%d | stateType=%s | eType=%s | hp=%s | dmg=%s")
-            :format(status.ikAttempts, tostring(typeof(state)), tostring(typeof(e)),
-                tostring(e and e.hp), tostring(damage)))
-    end
-
-    -- เปิดทำงานทั้ง Solo และ Coop (เช็คแค่ว่า state เป็น table และ e ยังไม่ตาย)
-    if status["Instant Kill"] and type(state) == "table"
-        and alive(e) and type(damage) == "number" and damage > 0 then
-        return finishHit(state, e, damage, ...)
-    end
-    return hitEnemy(state, e, damage, ...)
-end
-
+-- ===== Holy Aura =====
 local active
 restoreSkills = function()
     if not active then return end
@@ -437,23 +453,27 @@ syncDamage = function()
     setGuard(status[guardKey])
     if status["Instant Kill"] then
         if sim.hitEnemy == hitEnemy then sim.hitEnemy = instantKill end
-    elseif sim.hitEnemy == instantKill then
-        sim.hitEnemy = hitEnemy
+        if dmgMulHooked and type(dmgMul) == "function" and sim.dmgMul == dmgMul then
+            sim.dmgMul = dmgMulHooked
+        end
+    else
+        if sim.hitEnemy == instantKill then sim.hitEnemy = hitEnemy end
+        if dmgMulHooked and sim.dmgMul == dmgMulHooked then
+            sim.dmgMul = dmgMul
+        end
     end
 end
 
 local pulledChests = setmetatable({}, {__mode = "k"})
 
+-- ===== Magnet (Solo + Coop) =====
 local function magnet(state, ...)
     local gems = state.gems
     local player = state.player
-
-    -- เปิดให้ magnet ทำงานทั้ง Solo และ Coop
     if active and (not status[skillKey] or player ~= active.player
         or player.dead or player.weapons ~= active.list or not table.find(active.list, active.weapon)) then
         restoreSkills()
     end
-
     if type(state) == "table" then
         if status[skillKey] then
             local ok, err = pcall(updateAura, state)
@@ -504,7 +524,9 @@ env.StopXPMagnet = function()
     restoreSkills()
     setGuard(false)
     if sim.hitEnemy == instantKill then sim.hitEnemy = hitEnemy end
+    if dmgMulHooked and sim.dmgMul == dmgMulHooked then sim.dmgMul = dmgMul end
     if sim.updGems == magnet then sim.updGems = update end
+    if updateCoop and sim.updGemsCoop == magnet then sim.updGemsCoop = updateCoop end
     move:Disconnect()
     results:Disconnect()
     release:Disconnect()
@@ -516,6 +538,7 @@ end
 close.Activated:Connect(env.StopXPMagnet)
 gui.Parent = playerGui
 sim.updGems = magnet
+if updateCoop then sim.updGemsCoop = magnet end
 syncDamage()
 showMode()
-print("[XP Magnet] Solo+Coop ON | Instant Kill v3 (yield + force dead)")
+print("[XP Magnet] v4 ON | Solo+Coop | IK multi-hook (hitEnemy + dmgMul)")
