@@ -11,12 +11,10 @@ sim.hitEnemy = function(state, e, dmg, ...)
     if type(state)=="table" and alive(e) and type(dmg)=="number" and dmg>0 then
         busy = true
         local r = table.pack(orig(state, e, math.max(dmg, math.ceil(e.hp)*10000), ...))
-        local i=0
-        while alive(e) and i<6 do i=i+1; task.wait(0.02); if not alive(e) then break end; r=table.pack(orig(state, e, math.ceil(e.hp)*10000, ...)) end
         if alive(e) then e.hp=0; e.dead=true end
         busy = false
         return table.unpack(r,1,r.n)
     end
     return orig(state, e, dmg, ...)
 end
-print("[IK] Coop Instant Kill ON (friend must run this too)")
+print("[IK] Coop Instant Kill ON")
