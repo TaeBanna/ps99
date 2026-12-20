@@ -1,4 +1,4 @@
--- Pixel Survivors Nocturne | Delta | solo + co-op instant kill
+-- Pixel Survivors Nocturne | Delta | solo+coop (Instant Kill fixed)
 -- Stop: getgenv().StopXPMagnet()
 assert(game.PlaceId == 78985652277148, "Open Pixel Survivors Nocturne first")
 local env = getgenv()
@@ -32,7 +32,7 @@ local function button(label, x, y, w, h)
     Instance.new("UICorner", b)
     return b
 end
-local title = button("SOLO+COOP", 6, 4, 94, 34)
+local title = button("SOLO", 6, 4, 94, 34)
 title.BackgroundTransparency = 1
 local fold = button("-", 104, 4, 34, 34)
 local close = button("X", 142, 4, 34, 34)
@@ -243,7 +243,8 @@ local function registerGuard(name)
     local original = sim[name]
     if type(original) ~= "function" then return end
     local function guarded(state, ...)
-        if status[guardKey] and type(state) == "table" and solo(state) then
+        if status[guardKey] and type(state) == "table" then
+            -- เปิดใช้งานได้ทั้ง solo และ coop
             status.blockedHits += 1
             return false
         end
@@ -278,24 +279,35 @@ local function alive(e)
     return type(e) == "table" and not e.dead and type(e.hp) == "number" and e.hp > 0
 end
 
+-- Force Kill: ยิงซ้ำหลายครั้งด้วย damage สูงมาก เพื่อทะลุ defense/damage cap
+local MAX_HITS = 12
 local function finishHit(state, e, damage, ...)
     local current = trackRound(state)
     local boss = isBoss(state, e)
     local elite = e.elite or e.phaseElite
-    local result = table.pack(hitEnemy(state, e, math.max(damage, math.ceil(e.hp * 2)), ...))
-    readTotals(current, state.player)
-    if e.dead then
+    local wasDead = e.dead
+    local res
+
+    for i = 1, MAX_HITS do
+        if e.dead or type(e.hp) ~= "number" or e.hp <= 0 then break end
+        -- ใช้ damage = hp * 100 เพื่อชดเชย defense scaling
+        local bigDmg = math.max(damage, math.ceil(e.hp) * 100)
+        res = table.pack(hitEnemy(state, e, bigDmg, ...))
+        readTotals(current, state.player)
+    end
+
+    if e.dead and not wasDead then
         status.killed += 1
         current.kills += 1
         if boss then current.bosses += 1 end
         if elite then current.elites = (current.elites or 0) + 1 end
     end
-    return table.unpack(result, 1, result.n)
+    return res and table.unpack(res, 1, res.n) or nil
 end
 
--- Works in both solo and co-op sessions
 local function instantKill(state, e, damage, ...)
-    if status["Instant Kill"] and type(state) == "table" and (solo(state) or coop(state))
+    -- ทำงานทั้ง solo และ coop แล้ว
+    if status["Instant Kill"] and type(state) == "table"
         and alive(e) and type(damage) == "number" and damage > 0 then
         return finishHit(state, e, damage, ...)
     end
@@ -469,4 +481,4 @@ gui.Parent = playerGui
 sim.updGems = magnet
 syncDamage()
 showMode()
-print("[XP Magnet] Solo + Co-op Instant Kill ON")
+print("[XP Magnet] Solo+Coop ON | Instant Kill fixed (multi-hit)")
