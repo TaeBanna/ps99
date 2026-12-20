@@ -1,23 +1,22 @@
-local RS = game:GetService("ReplicatedStorage")
-local PSCoop = RS.PSCoop
+-- Pixel Survivors Nocturne | Instant Kill (Coop)
+assert(game.PlaceId == 78985652277148, "Open game first")
+local sim = require(game:GetService("ReplicatedStorage").Shared.Sim.Game)
+local orig = sim.hitEnemy
+local busy = false
 
-PSCoop.OnClientEvent:Connect(function(pkt)
-    if type(pkt) == "table" then
-        print("[RECV PSCoop] op=", pkt.op, "keys=", (function()
-            local k = {}; for x in pairs(pkt) do table.insert(k, x) end; return table.concat(k, ",")
-        end)())
+local function alive(e) return type(e)=="table" and not e.dead and type(e.hp)=="number" and e.hp>0 end
+
+sim.hitEnemy = function(state, e, dmg, ...)
+    if busy then return orig(state, e, dmg, ...) end
+    if type(state)=="table" and alive(e) and type(dmg)=="number" and dmg>0 then
+        busy = true
+        local r = table.pack(orig(state, e, math.max(dmg, math.ceil(e.hp)*10000), ...))
+        local i=0
+        while alive(e) and i<6 do i=i+1; task.wait(0.02); if not alive(e) then break end; r=table.pack(orig(state, e, math.ceil(e.hp)*10000, ...)) end
+        if alive(e) then e.hp=0; e.dead=true end
+        busy = false
+        return table.unpack(r,1,r.n)
     end
-end)
-
-local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-    if self == PSCoop and getnamecallmethod() == "FireServer" then
-        local pkt = (...)
-        if type(pkt) == "table" then
-            print("[SEND PSCoop] op=", pkt.op)
-        end
-    end
-    return oldNamecall(self, ...)
-end)
-
-print("[Test] PSCoop both-way monitor ON - attack enemy in coop")
+    return orig(state, e, dmg, ...)
+end
+print("[IK] Coop Instant Kill ON (friend must run this too)")
