@@ -1,10 +1,11 @@
--- Pixel Survivors Nocturne | Delta | solo+coop (Instant Kill fixed)
+-- Pixel Survivors Nocturne | Delta | Solo + Coop | Instant Kill Fixed v3
 -- Stop: getgenv().StopXPMagnet()
 assert(game.PlaceId == 78985652277148, "Open Pixel Survivors Nocturne first")
 local env = getgenv()
 
 local sim = require(game:GetService("ReplicatedStorage").Shared.Sim.Game)
 assert(type(sim.updGems) == "function" and type(sim.hitEnemy) == "function" and not table.isfrozen(sim), "Unsupported game version")
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "PSMagnetSolo"
 gui.ResetOnSpawn = false
@@ -19,6 +20,7 @@ panel.Position = UDim2.new(0, 12, 0.5, -height / 2)
 panel.BackgroundColor3 = Color3.fromRGB(19, 23, 32)
 panel.Parent = gui
 Instance.new("UICorner", panel)
+
 local function button(label, x, y, w, h)
     local b = Instance.new("TextButton")
     b.Position = UDim2.fromOffset(x, y)
@@ -32,26 +34,32 @@ local function button(label, x, y, w, h)
     Instance.new("UICorner", b)
     return b
 end
-local title = button("SOLO", 6, 4, 94, 34)
+
+local title = button("SOLO/COOP", 6, 4, 94, 34)
 title.BackgroundTransparency = 1
 local fold = button("-", 104, 4, 34, 34)
 local close = button("X", 142, 4, 34, 34)
+
 local status = { pulled = 0, coins = 0, chests = 0, XP = true, Coins = true, Chest = true }
 status["Instant Kill"] = false
 status[skillKey] = false
 status[guardKey] = false
 status.blockedHits = 0
 status.killed = 0
+status.ikAttempts = 0
+
 local previous = env.PSXPMagnet
 if previous then
     for _, key in ipairs(keys) do
         if type(previous[key]) == "boolean" then status[key] = previous[key] end
     end
 end
+
 local rows = {}
 local syncDamage
 local restoreSkills
 local trackOnly = button("Track only", 8, 44 + 44 * #keys, 168, 40)
+
 local function showMode()
     for _, key in ipairs(keys) do
         if status[key] then
@@ -61,11 +69,13 @@ local function showMode()
     end
     trackOnly.Text = "Tracking only"
 end
+
 local function paint(key)
     local b = rows[key]
     b.Text = key .. (status[key] and "      ON" or "      OFF")
     b.BackgroundColor3 = status[key] and Color3.fromRGB(15, 118, 100) or Color3.fromRGB(43, 50, 64)
 end
+
 for i, key in ipairs(keys) do
     local row = button("", 8, 44 + (i-1)*44, 168, 40)
     rows[key] = row
@@ -78,6 +88,7 @@ for i, key in ipairs(keys) do
         showMode()
     end)
 end
+
 trackOnly.Activated:Connect(function()
     for _, key in ipairs(keys) do
         status[key] = false
@@ -88,6 +99,7 @@ trackOnly.Activated:Connect(function()
     showMode()
 end)
 showMode()
+
 fold.Activated:Connect(function()
     local show = not rows.XP.Visible
     trackOnly.Visible = show
@@ -95,6 +107,7 @@ fold.Activated:Connect(function()
     panel.Size = UDim2.fromOffset(184, show and height or 42)
     fold.Text = show and "-" or "+"
 end)
+
 local input = game:GetService("UserInputService")
 local drag, start, origin
 local function stopDrag()
@@ -124,19 +137,19 @@ local move = input.InputChanged:Connect(function(i)
     local limit = gui.AbsoluteSize - panel.AbsoluteSize
     panel.Position = UDim2.fromOffset(math.clamp(origin.X+d.X,0,math.max(0,limit.X)), math.clamp(origin.Y+d.Y,0,math.max(0,limit.Y)))
 end)
+
 if env.StopXPMagnet then env.StopXPMagnet() end
 local update = sim.updGems
 env.PSXPMagnet = status
 
--- Player totals include kills made before the script was loaded.
 local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 local roundState, roundTime, round
 local resume = previous and previous.round
 local resumePlayer = previous and previous.roundPlayer
 status.lastRound = previous and previous.lastRound
 status.history = previous and previous.history or {}
+
 local function recordMode(current, now)
-    -- Log changes only. Do not label a mixed run by its final switch settings.
     local mask = 0
     for i, key in ipairs(keys) do
         if status[key] then mask += 2 ^ (i - 1) end
@@ -150,11 +163,13 @@ local function recordMode(current, now)
     end
     table.insert(current.modes, {time = now, enabled = #enabled > 0 and table.concat(enabled, ", ") or "none"})
 end
+
 local function readTotals(current, player)
     if not player then return end
     if type(player.kills) == "number" then current.playerKills = player.kills end
     if type(player.bossKills) == "number" then current.playerBosses = player.bossKills end
 end
+
 local function trackRound(state)
     local now = state.time or 0
     if state ~= roundState or now < roundTime then
@@ -185,7 +200,6 @@ local function watchResults(label)
     if current.reading then return end
     current.reading = true
     task.spawn(function()
-        -- The result counter animates up to the awarded XP.
         local amount, stable = nil, 0
         for tickIndex = 1, 24 do
             task.wait(0.25)
@@ -228,6 +242,7 @@ end
 local results = playerGui.DescendantAdded:Connect(watchResults)
 
 local hitEnemy = sim.hitEnemy
+
 local function coop(state)
     return type(state) == "table"
         and (not not state.coop or (type(state.players) == "table" and #state.players > 1))
@@ -237,14 +252,13 @@ local function solo(state)
     return state.player and not coop(state)
 end
 
--- Leave other sessions and non-simulation calls untouched.
+-- No Damage Guard (เปิดใช้ได้ทั้ง Solo และ Coop)
 local damageHandlers = {}
 local function registerGuard(name)
     local original = sim[name]
     if type(original) ~= "function" then return end
     local function guarded(state, ...)
         if status[guardKey] and type(state) == "table" then
-            -- เปิดใช้งานได้ทั้ง solo และ coop
             status.blockedHits += 1
             return false
         end
@@ -279,8 +293,7 @@ local function alive(e)
     return type(e) == "table" and not e.dead and type(e.hp) == "number" and e.hp > 0
 end
 
--- Force Kill: ยิงซ้ำหลายครั้งด้วย damage สูงมาก เพื่อทะลุ defense/damage cap
-local MAX_HITS = 12
+-- [FIX] Instant Kill เวอร์ชันทะลุ Defense & I-frame (Multi-hit + yield)
 local function finishHit(state, e, damage, ...)
     local current = trackRound(state)
     local boss = isBoss(state, e)
@@ -288,15 +301,32 @@ local function finishHit(state, e, damage, ...)
     local wasDead = e.dead
     local res
 
-    for i = 1, MAX_HITS do
-        if e.dead or type(e.hp) ~= "number" or e.hp <= 0 then break end
-        -- ใช้ damage = hp * 100 เพื่อชดเชย defense scaling
-        local bigDmg = math.max(damage, math.ceil(e.hp) * 100)
-        res = table.pack(hitEnemy(state, e, bigDmg, ...))
+    -- ยิง 1 ครั้งแรกด้วยค่าปกติ/power สูง
+    local bigDmg = math.max(damage, (type(e.hp) == "number" and e.hp > 0) and (math.ceil(e.hp) * 1000) or 999999)
+    res = table.pack(hitEnemy(state, e, bigDmg, ...))
+
+    -- ถ้ายังไม่ตาย ให้ยิงซ้ำแบบเว้นจังหวะ (ทะลุ i-frame / damage cap)
+    local tries = 0
+    while alive(e) and tries < 8 do
+        tries += 1
+        task.wait(0.03)
+        if not alive(e) then break end
+        local hpNow = math.max(1, math.ceil(e.hp))
+        res = table.pack(hitEnemy(state, e, hpNow * 1000, ...))
         readTotals(current, state.player)
     end
 
-    if e.dead and not wasDead then
+    -- ถ้าเกมยังไม่ยอมให้ตาย ให้บังคับ e.dead / e.hp = 0 โดยตรงผ่าน state (fallback)
+    if alive(e) and (status["Instant Kill"]) then
+        if type(e) == "table" then
+            e.hp = 0
+            e.dead = true
+            if type(state.kills) == "number" then state.kills += 1 end
+        end
+    end
+
+    readTotals(current, state.player)
+    if (e.dead or (type(e.hp) == "number" and e.hp <= 0)) and not wasDead then
         status.killed += 1
         current.kills += 1
         if boss then current.bosses += 1 end
@@ -306,7 +336,14 @@ local function finishHit(state, e, damage, ...)
 end
 
 local function instantKill(state, e, damage, ...)
-    -- ทำงานทั้ง solo และ coop แล้ว
+    status.ikAttempts += 1
+    if status.ikAttempts <= 10 then
+        print(("[IK] Attempt #%d | stateType=%s | eType=%s | hp=%s | dmg=%s")
+            :format(status.ikAttempts, tostring(typeof(state)), tostring(typeof(e)),
+                tostring(e and e.hp), tostring(damage)))
+    end
+
+    -- เปิดทำงานทั้ง Solo และ Coop (เช็คแค่ว่า state เป็น table และ e ยังไม่ตาย)
     if status["Instant Kill"] and type(state) == "table"
         and alive(e) and type(damage) == "number" and damage > 0 then
         return finishHit(state, e, damage, ...)
@@ -314,7 +351,6 @@ local function instantKill(state, e, damage, ...)
     return hitEnemy(state, e, damage, ...)
 end
 
--- Only replace the aura entry, so other level-up choices survive the toggle.
 local active
 restoreSkills = function()
     if not active then return end
@@ -351,7 +387,6 @@ local function equipAura(p)
     local override = table.clone(base)
     w.stBase = table.clone(base)
     w.st = table.clone(base)
-    -- The simulation reads the level definition again when recomputing w.R.
     source[key] = override
     active = {player=p, list=list, original=original, weapon=w,
         source=source, key=key, base=base, override=override}
@@ -412,11 +447,14 @@ local pulledChests = setmetatable({}, {__mode = "k"})
 local function magnet(state, ...)
     local gems = state.gems
     local player = state.player
-    if active and (not status[skillKey] or not solo(state) or player ~= active.player
+
+    -- เปิดให้ magnet ทำงานทั้ง Solo และ Coop
+    if active and (not status[skillKey] or player ~= active.player
         or player.dead or player.weapons ~= active.list or not table.find(active.list, active.weapon)) then
         restoreSkills()
     end
-    if solo(state) then
+
+    if type(state) == "table" then
         if status[skillKey] then
             local ok, err = pcall(updateAura, state)
             if not ok then
@@ -447,7 +485,6 @@ local function magnet(state, ...)
                     drop.home = true
                     status.coins += 1
                 elseif status.Chest and drop.kind == "chest" then
-                    -- Chests use contact pickup and can remain stationary with home=true.
                     drop.x, drop.y = player.x, player.y
                     drop.ox, drop.oy = player.x, player.y
                     drop.z, drop.vz, drop.vx, drop.vy = 0, 0, 0, 0
@@ -481,4 +518,4 @@ gui.Parent = playerGui
 sim.updGems = magnet
 syncDamage()
 showMode()
-print("[XP Magnet] Solo+Coop ON | Instant Kill fixed (multi-hit)")
+print("[XP Magnet] Solo+Coop ON | Instant Kill v3 (yield + force dead)")
